@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>QR-Code – MusicWonder</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .poster { text-align: center; padding: 30px 16px; }
+    .poster h1 { font-size: clamp(32px, 8vw, 64px); margin: 0 0 6px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .poster .sub { font-size: clamp(18px, 4vw, 28px); margin: 0 0 24px; }
+    .qr { background: #fff; display: inline-block; padding: 18px; border-radius: 20px; }
+    .qr svg { display: block; width: min(70vw, 420px); height: auto; }
+    .url { margin-top: 18px; font-size: clamp(16px, 3.5vw, 24px); font-weight: 700; word-break: break-all; }
+    .steps { color: var(--muted); margin-top: 8px; line-height: 1.7; }
+    .steps .code { letter-spacing: 0.15em; color: var(--text); }
+    .no-print { margin-top: 26px; }
+    @media print {
+      body { background: #fff !important; color: #000; }
+      .steps .code { color: #000; }
+      .poster h1 { color: #000; background: none; }
+      .steps { color: #333; }
+      .no-print { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="poster">
+    <h1 id="name">Musikwunsch</h1>
+    <p class="sub">Scannen &amp; Song wünschen 🎶</p>
+    <div class="qr" id="qr"></div>
+    <div class="url" id="url"></div>
+    <p class="steps">Keine App, keine Anmeldung – einfach Kamera draufhalten.<br>
+      Oder <b id="host"></b> öffnen und den Code <b id="code" class="code"></b> eingeben.</p>
+    <div class="no-print"><button onclick="window.print()">Drucken</button></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/qrcode.js"></script>
+  <script src="/app.js"></script>
+  <script>
+    if (!PARTY) {
+      document.querySelector(".poster").innerHTML = '<p class="sub">Bitte das QR-Poster über das DJ-Dashboard öffnen (Party → „QR-Code-Poster öffnen“).</p>';
+      throw new Error("Kein Party-Code");
+    }
+    const url = location.origin + "/p/" + PARTY;
+    document.getElementById("url").textContent = location.host + "/p/" + PARTY;
+    document.getElementById("host").textContent = location.host;
+    document.getElementById("code").textContent = PARTY;
+    try {
+      document.getElementById("qr").innerHTML = makeQrSvg(url);
+    } catch (e) {
+      document.getElementById("qr").textContent = "QR-Code konnte nicht erzeugt werden.";
+    }
+    api("/api/state").then((s) => {
+      document.getElementById("name").textContent = s.party_name;
+      document.title = "QR-Code – " + s.party_name;
+    }).catch((e) => toast(e.message, true));
+  </script>
+</body>
+</html>

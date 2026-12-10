@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0d0b14">
+  <title>DJ-Dashboard – MusicWonder</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="wrap wide">
+
+    <!-- Anmeldung -->
+    <section id="login" hidden>
+      <header class="top">
+        <span class="logo">🎧 MusicWonder</span>
+        <h1>DJ-Dashboard</h1>
+      </header>
+      <form id="loginForm" class="panel" style="max-width:420px;margin:20px auto">
+        <label class="field">Passwort
+          <input id="pw" type="password" autocomplete="current-password" required>
+        </label>
+        <button type="submit" style="width:100%;justify-content:center">Anmelden</button>
+      </form>
+    </section>
+
+    <!-- Partyliste -->
+    <section id="partiesView" hidden>
+      <div class="row" style="padding-top:10px">
+        <div>
+          <div class="kicker">🎧 DJ-DASHBOARD</div>
+          <div style="font-size:24px;font-weight:800">Deine Partys</div>
+        </div>
+        <div class="spacer"></div>
+        <button id="logoutBtn" class="ghost small">Abmelden</button>
+      </div>
+
+      <form id="newParty" class="panel" style="margin-top:18px">
+        <div style="font-weight:700;margin-bottom:10px">Neue Party anlegen</div>
+        <label class="field">Name der Party (sehen die Gäste)
+          <input id="npName" type="text" maxlength="80" placeholder="z. B. Geburtstag Lisa" required>
+        </label>
+        <label class="field">Wünsche pro Gast
+          <input id="npMax" type="number" min="1" max="100" value="5">
+        </label>
+        <button type="submit">Party anlegen</button>
+      </form>
+
+      <h2>Partys</h2>
+      <ul id="partyList" class="list"></ul>
+    </section>
+
+    <!-- Eine Party -->
+    <section id="dash" hidden>
+      <div style="padding-top:10px"><a href="#" id="backLink" class="kicker" style="text-decoration:none">‹ Alle Partys</a></div>
+      <div class="row" style="margin-top:6px">
+        <div>
+          <div id="dPartyName" style="font-size:24px;font-weight:800"></div>
+          <div id="dStats" class="stats"></div>
+        </div>
+        <div class="spacer"></div>
+        <label class="switch"><input id="openToggle" type="checkbox"> <span id="openLabel">Wünsche an</span></label>
+      </div>
+      <div id="endedBanner" class="banner" hidden>Diese Party ist beendet. Gäste können die Wunschliste nicht mehr aufrufen.</div>
+
+      <div class="tabs">
+        <button data-tab="open" class="active">Offen <span id="cOpen"></span></button>
+        <button data-tab="queued">Eingeplant <span id="cQueued"></span></button>
+        <button data-tab="played">Gespielt <span id="cPlayed"></span></button>
+        <button data-tab="rejected">Abgelehnt <span id="cRejected"></span></button>
+        <button data-tab="settings">Party &amp; QR-Code</button>
+      </div>
+
+      <ul id="list" class="list"></ul>
+
+      <div id="settings" hidden>
+        <div class="panel">
+          <div class="kicker">Party-Code</div>
+          <div id="sCode" class="party-code"></div>
+          <div id="sLink" class="stats" style="word-break:break-all"></div>
+          <div class="row" style="margin-top:12px">
+            <a id="qrLink" class="btn" href="#" target="_blank">QR-Code-Poster öffnen</a>
+            <a id="guestLink" class="btn ghost" href="#" target="_blank">Gästeseite öffnen</a>
+            <button id="copyLink" class="ghost">Link kopieren</button>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:14px">
+          <label class="field">Name der Party (sehen die Gäste)
+            <input id="sName" type="text" maxlength="80">
+          </label>
+          <label class="field">Wünsche pro Gast
+            <input id="sMax" type="number" min="1" max="100">
+          </label>
+          <button id="saveSettings">Speichern</button>
+        </div>
+
+        <div class="panel" style="margin-top:14px">
+          <p style="margin-top:0"><b>Party beenden:</b> Gäste können die Wunschliste dann nicht mehr aufrufen. Du siehst die Wünsche weiterhin und kannst die Party jederzeit wieder öffnen.</p>
+          <button id="endBtn" class="ghost">Party beenden</button>
+          <p><b>Wünsche zurücksetzen:</b> löscht alle Wünsche und Stimmen dieser Party, Code und Einstellungen bleiben.</p>
+          <button id="resetBtn" class="danger">Wünsche zurücksetzen</button>
+          <p><b>Party löschen:</b> entfernt die Party samt Wünschen endgültig. Der QR-Code funktioniert danach nicht mehr.</p>
+          <button id="deleteBtn" class="danger">Party löschen</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let password = "";
+    let parties = [];
+    let data = null;
+    let partyId = null;
+    let tab = "open";
+    let busy = false;
+    let nextTab = null;
+
+    try { password = localStorage.getItem("mw_dj") || ""; } catch {}
+
+    const djApi = (path, body) => api(path, body, { "x-dj-password": password });
+    const guestUrl = (code) => location.origin + "/p/" + code;
+
+    // ---------- Ansichten ----------
+    function show(view) {
+      for (const v of ["login", "partiesView", "dash"]) $(v).hidden = v !== view;
+    }
+
+    function route() {
+      if (!password) { show("login"); $("pw").focus(); return; }
+      const m = location.hash.match(/^#party=(\d+)$/);
+      if (m) {
+        if (partyId !== +m[1]) { partyId = +m[1]; data = null; setTab(nextTab || "open"); nextTab = null; }
+        show("dash");
+      } else {
+        partyId = null;
+        data = null;
+        show("partiesView");
+      }
+      refresh();
+    }
+    window.addEventListener("hashchange", route);
+
+    function handleAuthError(err) {
+      if (err.status === 401) {
+        password = "";
+        try { localStorage.removeItem("mw_dj"); } catch {}
+        route();
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- Anmeldung ----------
+    $("loginForm").onsubmit = async (e) => {
+      e.preventDefault();
+      password = $("pw").value;
+      try {
+        await djApi("/api/dj/action", { action: "login" });
+        try { localStorage.setItem("mw_dj", password); } catch {}
+        route();
+      } catch (err) {
+        password = "";
+        toast(err.message, true);
+      }
+    };
+
+    $("logoutBtn").onclick = () => {
+      try { localStorage.removeItem("mw_dj"); } catch {}
+      password = "";
+      location.hash = "";
+      route();
+    };
+
+    // ---------- Daten ----------
+    async function refresh() {
+      if (busy || !password) return;
+      try {
+        if (partyId) {
+          data = await djApi("/api/dj/state?party=" + partyId);
+          renderParty();
+        } else {
+          parties = (await djApi("/api/dj/parties")).parties;
+          renderParties();
+        }
+      } catch (err) {
+        if (handleAuthError(err)) return;
+        if (err.status === 404 && partyId) { toast(err.message, true); location.hash = ""; return; }
+        console.warn(err);
+      }
+    }
+
+    async function act(body, msg) {
+      busy = true;
+      try {
+        const res = await djApi("/api/dj/action", partyId ? { party: partyId, ...body } : body);
+        if (msg) toast(msg);
+        return res;
+      } catch (err) {
+        if (!handleAuthError(err)) toast(err.message, true);
+        return null;
+      } finally {
+        busy = false;
+        await refresh();
+      }
+    }
+
+    // ---------- Partyliste ----------
+    $("newParty").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await act({ action: "create_party", name: $("npName").value, max_wishes: $("npMax").value }, "Party angelegt");
+      if (res && res.id) {
+        $("npName").value = "";
+        nextTab = "settings";
+        location.hash = "#party=" + res.id;
+      }
+    };
+
+    function renderParties() {
+      const list = $("partyList");
+      list.replaceChildren();
+      if (!parties.length) {
+        list.append(el("li", { className: "empty", textContent: "Noch keine Party angelegt." }));
+        return;
+      }
+      parties.forEach((p) => {
+        const status = p.ended ? "beendet" : p.open ? "Wünsche offen" : "Wünsche pausiert";
+        const li = el("li", { className: "item clickable" + (p.ended ? " dim" : "") }, [
+          el("div", { className: "big-votes" }, [document.createTextNode(p.open_wishes), el("small", { textContent: "offen" })]),
+          el("div", { className: "meta" }, [
+            el("div", { className: "title", textContent: p.name }),
+            el("div", { className: "artist", textContent: `Code ${p.code} · ${status} · ${p.all_wishes} Wünsche` }),
+            el("div", { className: "artist", style: "font-size:12px", textContent: "angelegt " + new Date(p.created_at).toLocaleDateString("de-DE") }),
+          ]),
+          el("span", { className: "chev", textContent: "›" }),
+        ]);
+        li.onclick = () => (location.hash = "#party=" + p.id);
+        list.append(li);
+      });
+    }
+
+    // ---------- Eine Party ----------
+    $("backLink").onclick = (e) => { e.preventDefault(); location.hash = ""; };
+
+    function setTab(t) {
+      tab = t;
+      document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === t));
+      renderParty();
+    }
+    document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+    function renderParty() {
+      if (!data) return;
+      const p = data.party;
+      $("dPartyName").textContent = p.name;
+      $("dStats").textContent = `Code ${p.code} · ${data.open.length} offen · ${data.queued.length} eingeplant · ${data.guests} aktive Gäste`;
+      $("openToggle").checked = p.open;
+      $("openToggle").disabled = p.ended;
+      $("openLabel").textContent = p.open ? "Wünsche an" : "Wünsche aus";
+      $("endedBanner").hidden = !p.ended;
+      $("cOpen").textContent = data.open.length ? `(${data.open.length})` : "";
+      $("cQueued").textContent = data.queued.length ? `(${data.queued.length})` : "";
+      $("cPlayed").textContent = data.played.length ? `(${data.played.length})` : "";
+      $("cRejected").textContent = data.rejected.length ? `(${data.rejected.length})` : "";
+
+      const isSettings = tab === "settings";
+      $("settings").hidden = !isSettings;
+      $("list").hidden = isSettings;
+      if (isSettings) {
+        $("sCode").textContent = p.code;
+        $("sLink").textContent = guestUrl(p.code);
+        $("qrLink").href = "/qr.html?p=" + p.code;
+        $("guestLink").href = "/p/" + p.code;
+        if (document.activeElement !== $("sName")) $("sName").value = p.name;
+        if (document.activeElement !== $("sMax")) $("sMax").value = p.max_wishes;
+        $("endBtn").textContent = p.ended ? "Party wieder öffnen" : "Party beenden";
+        return;
+      }
+
+      const items = data[tab];
+      const list = $("list");
+      list.replaceChildren();
+      if (!items.length) {
+        list.append(el("li", { className: "empty", textContent: tab === "open" ? "Noch keine Wünsche." : "Keine Einträge." }));
+        return;
+      }
+
+      items.forEach((w) => {
+        const img = w.artwork ? el("img", { src: w.artwork, alt: "", loading: "lazy" }) : el("div", { className: "noart" });
+        const info = [w.album, fmtDuration(w.duration), fmtAgo(tab === "open" ? w.created_at : w.updated_at)].filter(Boolean).join(" · ");
+
+        const copy = el("button", { className: "small ghost", textContent: "Kopieren", title: "„Interpret Titel“ kopieren – zum Einfügen in die Suche von djay oder Apple Music" });
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(`${w.artist} ${w.title}`);
+            toast("Kopiert – jetzt in djay oder Apple Music einfügen");
+          } catch {
+            toast("Kopieren nicht möglich", true);
+          }
+        };
+
+
+        const buttons = [copy];
+        const btn = (label, cls, onclick) => {
+          const b = el("button", { className: "small " + cls, textContent: label });
+          b.onclick = onclick;
+          return b;
+        };
+        const setStatus = (status) => () => act({ action: "status", id: w.id, status });
+
+        if (tab === "open") {
+          buttons.push(
+            btn("Einplanen", "", setStatus("queued")),
+            btn("✓ Gespielt", "ok", setStatus("played")),
+            btn("Ablehnen", "ghost", setStatus("rejected"))
+          );
+        } else if (tab === "queued") {
+          buttons.push(
+            btn("✓ Gespielt", "ok", setStatus("played")),
+            btn("Zurück in die Liste", "ghost", setStatus("open")),
+            btn("Ablehnen", "ghost", setStatus("rejected"))
+          );
+        } else {
+          buttons.push(
+            btn("Zurück in die Liste", "ghost", setStatus("open")),
+            btn("Löschen", "danger", () => act({ action: "delete", id: w.id }))
+          );
+        }
+
+        list.append(el("li", { className: "item" }, [
+          el("div", { className: "big-votes" }, [document.createTextNode(w.votes), el("small", { textContent: w.votes === 1 ? "Stimme" : "Stimmen" })]),
+          img,
+          el("div", { className: "meta" }, [
+            el("div", { className: "title", textContent: w.title }),
+            el("div", { className: "artist", textContent: w.artist }),
+            el("div", { className: "artist", style: "font-size:12px", textContent: info }),
+          ]),
+          el("div", { className: "row dj-actions" }, buttons),
+        ]));
+      });
+    }
+
+    $("openToggle").onchange = (e) =>
+      act({ action: "settings", open: e.target.checked }, e.target.checked ? "Wünsche sind wieder offen" : "Wünsche sind pausiert");
+
+    $("saveSettings").onclick = () =>
+      act({ action: "settings", name: $("sName").value, max_wishes: $("sMax").value }, "Gespeichert");
+
+    $("copyLink").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(guestUrl(data.party.code));
+        toast("Link kopiert");
+      } catch {
+        toast("Kopieren nicht möglich", true);
+      }
+    };
+
+    $("endBtn").onclick = () => {
+      const ended = !data.party.ended;
+      act({ action: "end_party", ended }, ended ? "Party beendet" : "Party wieder geöffnet");
+    };
+
+    $("resetBtn").onclick = () => {
+      if (confirm("Alle Wünsche und Stimmen dieser Party löschen? Das lässt sich nicht rückgängig machen.")) {
+        act({ action: "reset" }, "Wünsche zurückgesetzt");
+      }
+    };
+
+    $("deleteBtn").onclick = async () => {
+      if (!confirm(`Party „${data.party.name}“ samt allen Wünschen endgültig löschen? Der QR-Code funktioniert danach nicht mehr.`)) return;
+      busy = true;
+      try {
+        await djApi("/api/dj/action", { action: "delete_party", party: partyId });
+        toast("Party gelöscht");
+        busy = false;
+        location.hash = "";
+      } catch (err) {
+        busy = false;
+        if (!handleAuthError(err)) toast(err.message, true);
+      }
+    };
+
+    route();
+    setInterval(() => { if (!document.hidden && password) refresh(); }, 4000);
+  </script>
+</body>
+</html>

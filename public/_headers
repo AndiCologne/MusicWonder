@@ -1,0 +1,10 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+
+/dj
+  Cache-Control: no-store
+
+/dj.html
+  Cache-Control: no-store

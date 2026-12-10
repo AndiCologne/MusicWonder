@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0b14">
+  <title>Musikwunsch</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <span class="logo">🎧 MusicWonder</span>
+      <h1 id="partyName">Musikwunsch</h1>
+      <p>Wünsch dir deinen Song – und stimm für die Wünsche der anderen ab.</p>
+    </header>
+
+    <!-- Ohne Party-Code: Code eingeben -->
+    <form id="join" class="panel" style="max-width:420px;margin:24px auto;text-align:center" hidden>
+      <p style="margin-top:0">Scanne den QR-Code auf der Party oder gib den Party-Code ein.</p>
+      <input id="code" type="text" placeholder="z. B. K7MX2Q" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-align:center;letter-spacing:.2em;text-transform:uppercase">
+      <button type="submit" style="width:100%;justify-content:center;margin-top:10px">Zur Party</button>
+    </form>
+
+    <!-- Party unbekannt oder beendet -->
+    <div id="gone" class="panel" style="max-width:420px;margin:24px auto;text-align:center" hidden>
+      <p id="goneMsg" style="margin-top:0"></p>
+      <a class="btn ghost" href="/">Anderen Code eingeben</a>
+    </div>
+
+    <div id="main" hidden>
+    <div id="closed" class="banner" hidden>Der DJ nimmt gerade keine neuen Wünsche an. Abstimmen geht trotzdem.</div>
+
+    <div id="searchBox">
+      <input id="q" type="search" placeholder="Song oder Interpret suchen …" autocomplete="off" enterkeyhint="search">
+      <ul id="results" class="list" style="margin-top:10px"></ul>
+      <p id="quota" class="hint"></p>
+    </div>
+
+    <h2>Wunschliste <span id="openCount" class="count"></span></h2>
+    <ul id="wishes" class="list"></ul>
+
+    <div id="playedBox" hidden>
+      <h2>Zuletzt gespielt</h2>
+      <ul id="played" class="list"></ul>
+    </div>
+    </div>
+
+    <footer id="support" class="support" hidden>Probleme? <a id="supportLink" href="#"></a></footer>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let state = null;
+    let searchSeq = 0;
+    let searchTimer = null;
+
+    // ---------- Darstellung ----------
+    function artwork(url) {
+      if (url) {
+        const img = el("img", { src: url, alt: "", loading: "lazy" });
+        img.onerror = () => img.replaceWith(el("div", { className: "noart" }));
+        return img;
+      }
+      return el("div", { className: "noart" });
+    }
+
+    function meta(title, artist) {
+      return el("div", { className: "meta" }, [
+        el("div", { className: "title", textContent: title }),
+        el("div", { className: "artist", textContent: artist }),
+      ]);
+    }
+
+    function renderState() {
+      if (!state) return;
+      $("partyName").textContent = state.party_name;
+      document.title = state.party_name + " – Musikwunsch";
+      $("closed").hidden = state.open;
+      $("q").disabled = !state.open;
+
+      const left = Math.max(0, state.max_wishes - state.my_wishes);
+      $("quota").textContent = state.open
+        ? (left > 0 ? `Du hast noch ${left} von ${state.max_wishes} Wünschen frei.` : "Deine Wünsche sind aufgebraucht – du kannst aber weiter abstimmen.")
+        : "";
+
+      const list = $("wishes");
+      list.replaceChildren();
+      $("openCount").textContent = state.wishes.length ? `(${state.wishes.length})` : "";
+      if (!state.wishes.length) {
+        list.append(el("li", { className: "empty", textContent: "Noch keine Wünsche – sei die/der Erste!" }));
+      }
+      state.wishes.forEach((w, i) => {
+        const queued = w.status === "queued";
+        let right;
+        if (queued) {
+          right = el("div", { className: "vote queued", title: "Der DJ hat diesen Song eingeplant" }, [
+            el("span", { className: "n", textContent: "🎧" }),
+            el("span", { className: "l", textContent: "eingeplant" }),
+          ]);
+        } else {
+          right = el("button", { className: "vote" + (w.voted ? " on" : ""), title: w.voted ? "Stimme zurücknehmen" : "Dafür stimmen" }, [
+            el("span", { className: "n", textContent: "▲ " + w.votes }),
+            el("span", { className: "l", textContent: w.voted ? "deine Stimme" : "abstimmen" }),
+          ]);
+          right.onclick = () => vote(w.id, right);
+        }
+
+        const info = meta(w.title, w.artist);
+        if (w.mine) {
+          const remove = el("button", { className: "remove", textContent: "✕ Entfernen", title: "Deinen Wunsch wieder entfernen" });
+          remove.onclick = () => unwish(w, remove);
+          info.append(el("div", { className: "mine" }, [el("span", { textContent: "Dein Wunsch · " }), remove]));
+        }
+
+        list.append(el("li", { className: "item" + (queued ? " is-queued" : "") }, [
+          el("div", { className: "rank", textContent: queued ? "▶" : i + 1 - state.wishes.filter((x) => x.status === "queued").length }),
+          artwork(w.artwork),
+          info,
+          right,
+        ]));
+      });
+
+      const played = $("played");
+      played.replaceChildren();
+      $("playedBox").hidden = !state.played.length;
+      state.played.forEach((w) => {
+        played.append(el("li", { className: "item" }, [artwork(w.artwork), meta(w.title, w.artist)]));
+      });
+    }
+
+    // ---------- Daten ----------
+    async function refresh() {
+      if (!PARTY) return;
+      try {
+        state = await api("/api/state");
+        $("gone").hidden = true;
+        $("main").hidden = false;
+        renderState();
+      } catch (e) {
+        if (e.status === 404 || e.status === 410) {
+          $("main").hidden = true;
+          $("goneMsg").textContent = e.message;
+          $("gone").hidden = false;
+          stopPolling();
+        } else {
+          console.warn(e);
+        }
+      }
+    }
+
+    async function vote(id, btn) {
+      btn.disabled = true;
+      try {
+        await api("/api/vote", { id });
+        await refresh();
+      } catch (e) {
+        toast(e.message, true);
+        btn.disabled = false;
+      }
+    }
+
+    async function unwish(w, btn) {
+      if (w.status === "queued") { toast("Song bereits gespielt bzw. eingeplant ;-)", true); return; }
+      if (!confirm(`„${w.title}“ wieder aus der Wunschliste entfernen?`)) return;
+      btn.disabled = true;
+      try {
+        const res = await api("/api/unwish", { id: w.id });
+        toast(res.message);
+      } catch (e) {
+        toast(e.message, true);
+      }
+      await refresh();
+    }
+
+    async function wish(track, btn) {
+      btn.disabled = true;
+      try {
+        const res = await api("/api/wish", {
+          title: track.title,
+          artist: track.artist,
+          album: track.album || "",
+          artwork: track.artwork || "",
+          duration: track.duration || null,
+        });
+        toast(res.message);
+        $("q").value = "";
+        $("results").replaceChildren();
+        await refresh();
+      } catch (e) {
+        toast(e.message, true);
+        btn.disabled = false;
+      }
+    }
+
+    // ---------- Suche ----------
+    $("q").addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      const term = $("q").value.trim();
+      if (term.length < 2) {
+        searchSeq++;
+        $("results").replaceChildren();
+        return;
+      }
+      searchTimer = setTimeout(() => runSearch(term), 500);
+    });
+
+    async function runSearch(term) {
+      const seq = ++searchSeq;
+      const box = $("results");
+      box.replaceChildren(el("li", { className: "empty", textContent: "Suche …" }));
+      try {
+        const data = await searchSongs(term);
+        if (seq !== searchSeq) return;
+        box.replaceChildren();
+        const tracks = (data.results || []).filter((t) => t.title && t.artist);
+        if (!tracks.length) {
+          box.append(el("li", { className: "empty", textContent: "Nichts gefunden. Probier es mit anderen Wörtern." }));
+          return;
+        }
+        const wished = new Set((state?.wishes || []).map((w) => String(w.track_id)));
+        tracks.forEach((t) => {
+          const already = wished.has(songKey(t.artist, t.title));
+          const btn = el("button", { className: "small" + (already ? " ghost" : ""), textContent: already ? "▲ Mitstimmen" : "Wünschen" });
+          btn.onclick = () => wish(t, btn);
+          box.append(el("li", { className: "item" }, [
+            artwork(t.artwork),
+            meta(t.title, t.artist + (t.album ? " · " + t.album : "")),
+            btn,
+          ]));
+        });
+        const label = { spotify: "Spotify", deezer: "Deezer", apple: "Apple Music" }[data.source];
+        if (label) box.append(el("li", { className: "hint", textContent: "Suchergebnisse von " + label }));
+      } catch (e) {
+        if (seq !== searchSeq) return;
+        box.replaceChildren(el("li", { className: "empty", textContent: "Die Suche klappt gerade nicht. Bitte gleich noch einmal versuchen." }));
+      }
+    }
+
+    // ---------- Support-Adresse (Cloudflare-Variable SUPPORT_EMAIL) ----------
+    api("/api/config").then((c) => {
+      if (!c.support_email) return;
+      $("supportLink").textContent = c.support_email;
+      $("supportLink").href = "mailto:" + c.support_email;
+      $("support").hidden = false;
+    }).catch(() => {});
+
+    // ---------- Start ----------
+    let poller = null;
+    function stopPolling() { clearInterval(poller); poller = null; }
+
+    $("join").onsubmit = (e) => {
+      e.preventDefault();
+      const code = $("code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (code.length >= 4) location.href = "/p/" + code;
+    };
+
+    if (PARTY) {
+      refresh();
+      poller = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && poller) refresh(); });
+    } else {
+      $("join").hidden = false;
+      $("code").focus();
+    }
+  </script>
+</body>
+</html>
